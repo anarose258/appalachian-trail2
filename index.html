@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Appalachian Trail — Virtual Hike</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AT Tracker">
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/recharts/umd/Recharts.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { -webkit-tap-highlight-color: transparent; }
+    .card { background:white; border-radius:1rem; box-shadow:0 1px 4px rgba(0,0,0,0.05); border:1px solid rgba(0,0,0,0.06); }
+    .btn { display:inline-flex; align-items:center; justify-content:center; padding:.5rem 1rem; border-radius:.75rem; border:1px solid rgba(0,0,0,0.1); background:#111827; color:white; font-size:.9rem; font-weight:600; }
+    .btn-secondary { background:#f3f4f6; color:#111827; }
+    .btn-danger { background:#dc2626; color:white; }
+    .input { width:100%; border:1px solid rgba(0,0,0,0.15); padding:.5rem .75rem; border-radius:.75rem; font-size:.9rem;}
+    .progress { height: 12px; }
+  </style>
+</head>
+<body class="min-h-screen bg-gray-50 text-gray-900">
+  <div id="root" class="p-4 md:p-8"></div>
+
+  <script>
+    const {useEffect, useMemo, useState} = React;
+    const { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip } = Recharts;
+
+    const TOTAL_MILES = 2197.4;
+    const MILESTONES = [
+      { name: "Springer Mountain, GA (Start)", mile: 0 },
+      { name: "Great Smoky Mountains NP", mile: 165 },
+      { name: "Hot Springs, NC", mile: 274 },
+      { name: "Damascus, VA", mile: 469 },
+      { name: "Shenandoah NP", mile: 865 },
+      { name: "Harpers Ferry, WV", mile: 1025 },
+      { name: "Delaware Water Gap, PA", mile: 1295 },
+      { name: "Bear Mountain, NY", mile: 1400 },
+      { name: "Vermont Border", mile: 1600 },
+      { name: "White Mountains, NH", mile: 1800 },
+      { name: "Mahoosuc Notch, ME", mile: 1900 },
+      { name: "100-Mile Wilderness", mile: 2095 },
+      { name: "Mount Katahdin, ME (Finish)", mile: TOTAL_MILES },
+    ];
+
+    const storageKey = "at-tracker-entries-v1";
+    function loadEntries() {
+      try { return (JSON.parse(localStorage.getItem(storageKey))||[]).map(e=>({...e, miles:Number(e.miles)||0})); }
+      catch { return []; }
+    }
+    function saveEntries(entries){ localStorage.setItem(storageKey, JSON.stringify(entries)); }
+    function formatDate(d){
+      const dt = (typeof d === "string") ? new Date(d) : d;
+      return new Date(dt.getTime() - dt.getTimezoneOffset()*60000).toISOString().slice(0,10);
+    }
+    function uid(){ return Math.random().toString(36).slice(2,10); }
+    function sumMiles(entries){ return entries.reduce((a,e)=>a+(Number(e.miles)||0),0); }
+    function currentMilestone(total){ let idx=-1; for(let i=0;i<MILESTONES.length;i++){ if(total>=MILESTONES[i].mile) idx=i; } return idx>=0?MILESTONES[idx]:MILESTONES[0]; }
+    function nextMilestone(total){ for(let i=0;i<MILESTONES.length;i++){ if(MILESTONES[i].mile>total) return MILESTONES[i]; } return MILESTONES[MILESTONES.length-1]; }
+    function groupByWeek(entries){
+      const map = new Map();
+      entries.forEach(e=>{
+        const d = new Date(e.date);
+        const tmp = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+        const day = tmp.getUTCDay() || 7; tmp.setUTCDate(tmp.getUTCDate()+4-day);
+        const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(),0,1));
+        const weekNo = Math.ceil((((tmp-yearStart)/86400000)+1)/7);
+        const key = `${tmp.getUTCFullYear()}-W${String(weekNo).padStart(2,"0")}`;
+        map.set(key,(map.get(key)||0)+Number(e.miles||0));
+      });
+      const arr = Array.from(map.entries()).map(([week,miles])=>({week,miles}));
+      arr.sort((a,b)=>a.week.localeCompare(b.week));
+      return arr;
+    }
+
+    function App(){
+      const [entries, setEntries] = React.useState(loadEntries());
+      const [date, setDate] = React.useState(formatDate(new Date()));
+      const [miles, setMiles] = React.useState("");
+
+      React.useEffect(()=>{ saveEntries(entries); }, [entries]);
+
+      const total = React.useMemo(()=>sumMiles(entries), [entries]);
+      const percent = Math.min(100, (total / TOTAL_MILES) * 100);
+      const here = currentMilestone(total);
+      const next = nextMilestone(total);
+      const toNext = Math.max(0, next.mile - total);
+      const weekly = React.useMemo(()=>groupByWeek(entries), [entries]);
+
+      function addEntry(){
+        const val = Number(miles);
+        if(!date || isNaN(val) || val<=0) return;
+        const e = { id: uid(), date, miles: val };
+        const updated = [...entries, e].sort((a,b)=> a.date.localeCompare(b.date));
+        setEntries(updated);
+        setMiles("");
+      }
+      function deleteEntry(id){ setEntries(entries.filter(e=>e.id!==id)); }
+      function resetAll(){ if(confirm("Clear all entries?")) setEntries([]); }
+      function exportCSV(){
+        const header = "date,miles\n";
+        const rows = entries.map(e=>`${e.date},${e.miles}`);
+        const blob = new Blob([header+rows.join("\n")], {type:"text/csv"});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a"); a.href=url; a.download="AT_Virtual_Hike_Log.csv"; a.click();
+        URL.revokeObjectURL(url);
+      }
+      function onImportCSV(ev){
+        const file = ev.target.files && ev.target.files[0]; if(!file) return;
+        const reader = new FileReader();
+        reader.onload = ()=>{
+          const text = String(reader.result||"");
+          const lines = text.split(/\r?\n/).filter(Boolean);
+          const out = [];
+          for(let i=0;i<lines.length;i++){
+            if(i===0 && lines[i].toLowerCase().startsWith("date")) continue;
+            const [d,m] = lines[i].split(",");
+            const num = Number(m); if(!d || isNaN(num)) continue;
+            out.push({id:uid(), date:d, miles:num});
+          }
+          const merged = [...entries, ...out].sort((a,b)=>a.date.localeCompare(b.date));
+          setEntries(merged); ev.target.value="";
+        };
+        reader.readAsText(file);
+      }
+
+      return React.createElement("div",{className:"mx-auto max-w-3xl space-y-6"},[
+        React.createElement("header",{className:"flex items-center justify-between"},[
+          React.createElement("h1",{className:"text-2xl md:text-3xl font-bold"},"Appalachian Trail — Virtual Hike"),
+          React.createElement("div",{className:"flex gap-2"},[
+            React.createElement("button",{className:"btn btn-secondary",onClick:exportCSV},"Export"),
+            (function(){return React.createElement("label",{className:"btn btn-secondary cursor-pointer"},["Import",React.createElement("input",{type:"file",accept:".csv,text/csv",className:"hidden",onChange:onImportCSV})])})(),
+            React.createElement("button",{className:"btn btn-danger",onClick:resetAll},"Reset")
+          ])
+        ]),
+        React.createElement("div",{className:"card p-4 md:p-6 space-y-4"},[
+          React.createElement("div",{className:"grid grid-cols-1 md:grid-cols-4 gap-3"},[
+            React.createElement("div",{className:"md:col-span-2"},[
+              React.createElement("label",{className:"text-sm font-medium"},"Date"),
+              React.createElement("input",{type:"date",className:"input",value:date,onChange:e=>setDate(e.target.value)})
+            ]),
+            React.createElement("div",{className:"md:col-span-1"},[
+              React.createElement("label",{className:"text-sm font-medium"},"Miles Today"),
+              React.createElement("input",{inputMode:"decimal",placeholder:"e.g., 3.5",className:"input",value:miles,onChange:e=>setMiles(e.target.value)})
+            ]),
+            React.createElement("div",{className:"md:col-span-1 flex items-end"},[
+              React.createElement("button",{className:"btn w-full",onClick:addEntry},"Add")
+            ])
+          ]),
+          React.createElement("div",{className:"space-y-2"},[
+            React.createElement("div",{className:"flex items-center justify-between"},[
+              React.createElement("div",{className:"text-sm text-gray-600"},"Progress: "+total.toFixed(1)+" / "+TOTAL_MILES+" mi"),
+              React.createElement("div",{className:"text-sm font-semibold"},percent.toFixed(1)+"%")
+            ]),
+            React.createElement("div",{className:"w-full bg-gray-200 rounded-full overflow-hidden progress"},[
+              React.createElement("div",{className:"bg-emerald-600 h-full",style:{width:percent+"%"}})
+            ]),
+            React.createElement("div",{className:"grid grid-cols-1 md:grid-cols-3 gap-3 pt-2"},[
+              React.createElement("div",{className:"bg-white rounded-xl p-3 border"},[
+                React.createElement("div",{className:"text-xs text-gray-500"},"📍 Current landmark"),
+                React.createElement("div",{className:"font-semibold"},here.name),
+                React.createElement("div",{className:"text-xs text-gray-500"},"@ mile "+here.mile)
+              ]),
+              React.createElement("div",{className:"bg-white rounded-xl p-3 border"},[
+                React.createElement("div",{className:"text-xs text-gray-500"},"🏁 Next up"),
+                React.createElement("div",{className:"font-semibold"},next.name),
+                React.createElement("div",{className:"text-xs text-gray-500"},toNext.toFixed(1)+" miles to go")
+              ]),
+              React.createElement("div",{className:"bg-white rounded-xl p-3 border"},[
+                React.createElement("div",{className:"text-xs text-gray-500"},"ETA helper"),
+                React.createElement("div",{className:"text-sm"},"If you average ",React.createElement("span",{className:"font-semibold"},"3.0")," mi/day, finish in ~"+Math.max(0,((TOTAL_MILES-total)/3)).toFixed(0)+" days.")
+              ])
+            ])
+          ])
+        ]),
+        React.createElement("div",{className:"card p-4 md:p-6 space-y-4"},[
+          React.createElement("h2",{className:"text-lg font-semibold"},"Weekly miles"),
+          React.createElement("div",{className:"h-56"},[
+            React.createElement(ResponsiveContainer,{width:"100%",height:"100%"},[
+              React.createElement(LineChart,{data:weekly,margin:{left:8,right:8}},[
+                React.createElement(XAxis,{dataKey:"week"}),
+                React.createElement(YAxis,{width:32}),
+                React.createElement(Tooltip,{formatter:(v)=>v+" mi",labelFormatter:(l)=>"Week "+l}),
+                React.createElement(Line,{type:"monotone",dataKey:"miles",dot:false,strokeWidth:2})
+              ])
+            ])
+          ])
+        ]),
+        React.createElement("div",{className:"card p-4 md:p-6 space-y-3"},[
+          React.createElement("h2",{className:"text-lg font-semibold"},"Your log"),
+          React.createElement("div",{className:"grid grid-cols-12 text-xs font-semibold text-gray-600 px-2"},[
+            React.createElement("div",{className:"col-span-4"},"Date"),
+            React.createElement("div",{className:"col-span-3"},"Miles"),
+            React.createElement("div",{className:"col-span-4"},"Cumulative"),
+            React.createElement("div",{className:"col-span-1 text-right"}," ")
+          ]),
+          React.createElement("div",{className:"space-y-2 max-h-80 overflow-auto"},[
+            (entries.length===0)?React.createElement("div",{className:"text-sm text-gray-500 px-2"},"No entries yet — add today’s miles above."):null,
+            (function(){ let cum=0; return entries.map(e=>{ cum+=e.miles; return React.createElement("div",{key:e.id,className:"grid grid-cols-12 items-center bg-white border rounded-xl px-2 py-2"},[
+              React.createElement("div",{className:"col-span-4 text-sm"},e.date),
+              React.createElement("div",{className:"col-span-3 text-sm"},e.miles.toFixed(2)+" mi"),
+              React.createElement("div",{className:"col-span-4 text-sm"},cum.toFixed(2)+" mi"),
+              React.createElement("div",{className:"col-span-1 text-right"},[React.createElement("button",{className:"p-2 rounded-md",onClick:()=>deleteEntry(e.id)},"🗑️")])
+            ]); }); })()
+          ])
+        ]),
+        React.createElement("footer",{className:"text-center text-xs text-gray-500 py-4"},"Data is stored only on this device (localStorage). Use Export/Import to move between phones or browsers.")
+      ]);
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+  </script>
+</body>
+</html>
